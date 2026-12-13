@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-12
+
+Brings the npm package and CLI up to the hosted HailBytes MCP scan API (#69):
+27 rules (16 package rules plus the 11 `HB-MCP-…` rules that until now ran only
+in the hosted API) and full scanning of MCP client configs. The hosted rule ids
+are kept verbatim so CLI, GitHub Action and API results can be compared and
+suppressed by the same id. Everything listed under the earlier "Unreleased"
+notes below also ships in this release.
+
+### Added
+- **MCP client-config scanning.** Files with an `mcpServers` (Claude Desktop,
+  Cursor, Windsurf), `servers` (VS Code), `context_servers` (Zed) or
+  `mcp.servers` map are detected (`report.configType: "client"`) and every
+  server entry is scanned on its own. Findings carry `server: "<name>"`, the
+  report adds per-server `servers[]` results (score, pass/fail, counts), SARIF
+  messages name the server, and `--format=table` prefixes titles with
+  `[server]`. Stdio servers (`command`, no `url`) are local child processes, so
+  the network rules (`NO_AUTH`, `WEAK_API_KEY`, `MISSING_TLS`,
+  `INSECURE_TRANSPORT`, `WILDCARD_CORS`, `MISSING_RATE_LIMIT`) are skipped for
+  them; a server's `env` is checked by `HB-MCP-ENV-SECRET` only (masked) rather
+  than also by `EXPOSED_SECRETS`.
+- Client-config rules: `HB-MCP-UNPINNED-PACKAGE` (MEDIUM, npx/bunx/uvx/pipx/pnpm/yarn
+  without an exact version), `HB-MCP-ENV-SECRET` (HIGH, plaintext secret in
+  `env`/`headers`; `${env:…}`, `${input:…}`, `$VAR` and `op://` references are
+  fine), `HB-MCP-INSECURE-URL` (HIGH, remote `http://` server; loopback
+  excluded), `HB-MCP-DOCKER-PRIVILEGED` (HIGH, `--privileged`, host
+  network/PID, `docker.sock`, `/` mounts, `--cap-add ALL`),
+  `HB-MCP-SHELL-WRAPPER` (MEDIUM, `bash -c` / `cmd /c` / `powershell -Command`),
+  `HB-MCP-DANGEROUS-FLAG` (MEDIUM, `--dangerously-*`, `--no-sandbox`,
+  `--allow-all`, `--yolo`, …), `HB-MCP-BROAD-FS-ROOT` (HIGH, filesystem server
+  rooted at `/`, a drive root or a home directory).
+- Tool rules: `HB-MCP-HIDDEN-TEXT` (HIGH; MEDIUM for base64) for text hidden
+  in HTML comments, `<IMPORTANT>`/`<system>` pseudo-tags or long base64 blobs
+  in tool and parameter descriptions, and invisible Unicode in *parameter*
+  descriptions (invisible Unicode in a tool's own name/description stays with
+  `HIDDEN_TOOL_METADATA`, so it is not reported twice);
+  `HB-MCP-TOOL-SHADOWING` (MEDIUM, duplicate tool names).
+- `HB-MCP-LETHAL-TRIFECTA` (HIGH, or MEDIUM when the capabilities only combine
+  across servers): toxic-flow analysis for untrusted input + private data + an
+  exfiltration path reachable by one agent. `report.toxicFlow` lists which
+  tools/servers bring each capability.
+- Rug-pull detection: server configs report `manifestHash` (SHA-256 of the
+  canonical tool list, identical to the hosted API's) and `toolCount`. Pass an
+  approved hash back as `scan({ baselineHash })` / `--baseline-hash=sha256:…`
+  and `HB-MCP-MANIFEST-CHANGED` (HIGH) fires when tools change.
+- Raw `tools/list` responses (`{"result":{"tools":[…]}}`) are accepted as
+  server configs. Tool `inputSchema` / `input_schema` / `parameters` is kept on
+  `ParsedMcpConfig.tools`.
+- New exports: `manifestHash`, `isManifestHash`, `normalizeRawConfig`,
+  `clientServerMap`, and the `ClientServer`, `ServerLaunch`, `ConfigType`,
+  `ToxicFlowReport`, `FlowCapability`, `ServerResult` types. `Rule` gains an
+  optional `checkClient(servers)` for rules that judge a client config as a whole.
+
+### Changed
+- `SecurityReport` now always includes `configType`. A tool granted
+  `shell:exec` alone also raises `HB-MCP-LETHAL-TRIFECTA` (shell access gives
+  untrusted input, private data and exfiltration at once).
+
 ### Security
 - `EXPOSED_SECRETS` no longer echoes detected secrets in its own output. The
   rule's `evidence` previously included the matched credential verbatim (only
@@ -137,4 +195,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `examples/minimal-config.json` — bare minimum valid config with just a `serverUrl`
 - Expanded test suite to 70 tests (added `sarif.test.ts` and new cases in `scanner.test.ts`)
 
-[Unreleased]: https://github.com/HailBytes/mcp-security-scanner/compare/HEAD...HEAD
+[Unreleased]: https://github.com/HailBytes/mcp-security-scanner/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/HailBytes/mcp-security-scanner/releases/tag/v1.1.0

@@ -11,6 +11,7 @@
  *   --exit-code                 Exit 1 on any finding
  *   --fail-on=critical|high|medium|low  Force fail when finding meets severity
  *   --rule=RULE_ID              Run only this rule (can be repeated)
+ *   --baseline-hash=sha256:…    Flag HB-MCP-MANIFEST-CHANGED if the tool manifest differs
  *   --help, -h                  Show help
  */
 
@@ -43,6 +44,9 @@ function printHelp(): void {
   console.log('  --fail-on=critical|high|medium|low');
   console.log('                              Force fail when any finding meets this severity');
   console.log('  --rule=RULE_ID              Run only the specified rule (repeatable)');
+  console.log('  --baseline-hash=sha256:<hex>');
+  console.log('                              manifestHash from an approved scan; reports');
+  console.log('                              HB-MCP-MANIFEST-CHANGED when the tools differ');
   console.log('  --help, -h                  Show this help message');
   console.log('');
   console.log('Valid rule IDs:');
@@ -55,6 +59,7 @@ function printHelp(): void {
   console.log('  mcp-security-scanner --format=table ./mcp-server.json');
   console.log('  mcp-security-scanner --format=sarif --fail-on=high ./mcp-server.json');
   console.log('  mcp-security-scanner --rule=NO_AUTH --rule=MISSING_TLS ./mcp-server.json');
+  console.log('  mcp-security-scanner --format=table ~/.cursor/mcp.json   # client config');
 }
 
 function printTable(findings: Finding[], passed: boolean): void {
@@ -85,7 +90,7 @@ function printTable(findings: Finding[], passed: boolean): void {
       ' | ' +
       f.ruleId.padEnd(RULEID_COL_W) +
       ' | ' +
-      f.title.slice(0, TITLE_COL_W).padEnd(TITLE_COL_W)
+      (f.server ? `[${f.server}] ${f.title}` : f.title).slice(0, TITLE_COL_W).padEnd(TITLE_COL_W)
     );
   }
 
