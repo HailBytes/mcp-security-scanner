@@ -1,5 +1,28 @@
 import { promises as fs } from 'fs';
-import { ScanConfig } from './types.js';
+import { ConfigType, ScanConfig } from './types.js';
+import { manifestHash } from './manifest.js';
+
+/**
+ * How a server entry in an MCP client config is launched (stdio `command`/`args`)
+ * or reached (`url`), plus its `env`/`headers`. Only set on the per-server
+ * configs produced from a client config.
+ */
+export interface ServerLaunch {
+  /** Key of the entry in the client's server map. */
+  name: string;
+  command?: string;
+  args: string[];
+  env?: Record<string, string>;
+  headers?: Record<string, string>;
+  /** `url` (or `serverUrl`) of a remote server. */
+  url?: string;
+}
+
+/** One server entry of an MCP client config, normalized. */
+export interface ClientServer {
+  name: string;
+  config: ParsedMcpConfig;
+}
 
 /**
  * A parsed, normalized representation of an MCP server configuration.
@@ -29,9 +52,56 @@ export interface ParsedMcpConfig {
     description?: string;
     outputPath?: string;
     permissions?: string[];
+    /** `inputSchema` (or `input_schema` / `parameters`) as declared. */
+    inputSchema?: unknown;
   }>;
   /** All string values extracted from the raw config (for secret scanning). */
   rawStrings?: string[];
+  /** "client" for MCP client configs (server maps), "server" otherwise. */
+  configType?: ConfigType;
+  /** Client configs: every server entry, each normalized as its own config. */
+  clientServers?: ClientServer[];
+  /** Set on per-server configs derived from a client config entry. */
+  launch?: ServerLaunch;
+  /** Server configs with tools: canonical SHA-256 of the tool manifest. */
+  manifestHash?: string;
+  /** Approved manifest hash to compare against (from ScanConfig.baselineHash). */
+  baselineHash?: string;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function stringArray(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+
+function stringMap(v: unknown): Record<string, string> | undefined {
+  if (!isPlainObject(v)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, val] of Object.entries(v)) if (typeof val === 'string') out[k] = val;
+  return out;
+}
+
+/**
+ * Return the server map of an MCP client config — `mcpServers` (Claude Desktop,
+ * Cursor, Windsurf), `servers` (VS Code), `context_servers` (Zed) or
+ * `mcp.servers` — or null when the object is not a client config.
+ */
+export function clientServerMap(
+  raw: Record<string, unknown>
+): Record<string, Record<string, unknown>> | null {
+  const mcp = raw['mcp'];
+  const map =
+    raw['mcpServers'] ??
+    raw['servers'] ??
+    raw['context_servers'] ??
+    (isPlainObject(mcp) ? mcp['servers'] : undefined);
+  if (!isPlainObject(map)) return null;
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [k, v] of Object.entries(map)) if (isPlainObject(v)) out[k] = v;
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 /** A non-blank YAML line, with its leading-space indentation measured. */
@@ -299,12 +369,72 @@ function normalizeConfig(raw: Record<string, unknown>): ParsedMcpConfig {
       description: typeof tool['description'] === 'string' ? tool['description'] : undefined,
       outputPath: typeof tool['outputPath'] === 'string' ? tool['outputPath'] : undefined,
       permissions: Array.isArray(tool['permissions']) ? (tool['permissions'] as string[]) : undefined,
+      inputSchema: tool['inputSchema'] ?? tool['input_schema'] ?? tool['parameters'],
     }));
   }
 
   // Populate rawStrings for secret-scanning rules
   config.rawStrings = extractStrings(raw);
 
+  return config;
+}
+
+/**
+ * Normalize one entry of a client config's server map. The entry's `url`
+ * becomes `serverUrl` so the transport rules evaluate it, and `env` is left out
+ * of the generic config so its values are reported once, by HB-MCP-ENV-SECRET
+ * (masked, naming the variable), rather than also by EXPOSED_SECRETS.
+ */
+function normalizeClientServer(name: string, entry: Record<string, unknown>): ParsedMcpConfig {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { env: _env, ...rest } = entry;
+  const url =
+    typeof entry['url'] === 'string'
+      ? entry['url']
+      : typeof entry['serverUrl'] === 'string'
+        ? entry['serverUrl']
+        : undefined;
+  const config = normalizeConfig({ ...rest, serverUrl: url });
+  config.configType = 'server';
+  config.launch = {
+    name,
+    command: typeof entry['command'] === 'string' ? entry['command'] : undefined,
+    args: stringArray(entry['args']),
+    env: stringMap(entry['env']),
+    headers: stringMap(entry['headers']),
+    url,
+  };
+  return config;
+}
+
+/**
+ * Normalize a raw (parsed JSON/YAML) config object: an MCP server config, a raw
+ * `tools/list` response (`{"result":{"tools":[…]}}`), or an MCP client config.
+ */
+export function normalizeRawConfig(raw: Record<string, unknown>): ParsedMcpConfig {
+  const servers = clientServerMap(raw);
+  if (servers) {
+    return {
+      configType: 'client',
+      clientServers: Object.entries(servers).map(([name, entry]) => ({
+        name,
+        config: normalizeClientServer(name, entry),
+      })),
+      rawStrings: [],
+    };
+  }
+
+  // Raw tools/list JSON-RPC response: {"result":{"tools":[...]}}.
+  let obj = raw;
+  const result = raw['result'];
+  if (!Array.isArray(raw['tools']) && isPlainObject(result) && Array.isArray(result['tools'])) {
+    obj = { ...raw, tools: result['tools'] };
+  }
+
+  const config = normalizeConfig(obj);
+  config.configType = 'server';
+  const tools = Array.isArray(obj['tools']) ? obj['tools'].filter(isPlainObject) : [];
+  if (tools.length > 0) config.manifestHash = manifestHash(tools);
   return config;
 }
 
@@ -340,11 +470,13 @@ export async function parseConfig(config: ScanConfig): Promise<ParsedMcpConfig> 
       }
     }
 
-    const fileConfig = normalizeConfig(raw);
+    const fileConfig = normalizeRawConfig(raw);
+    if (config.baselineHash) fileConfig.baselineHash = config.baselineHash;
 
     // Merge file config into parsed (file config wins)
     return { ...parsed, ...fileConfig };
   }
 
+  parsed.configType = 'server';
   return parsed;
 }

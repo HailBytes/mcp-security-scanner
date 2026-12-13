@@ -84,6 +84,72 @@ console.log(report.passed);    // boolean — use as CI gate
 - **Prompt injection surface** — tool descriptions or output paths susceptible to injection
 - **Tool poisoning** — hidden/invisible Unicode characters in tool names and descriptions (ASCII smuggling via Unicode Tags, bidirectional overrides, zero-width characters) that a human reviewer can't see but the model reads in full
 - **Unsafe defaults** — insecure transport defaults, verbose error exposure, CORS wildcards
+- **Client configs** — unpinned server packages, plaintext secrets in `env`, privileged Docker, shell wrappers, sandbox-disabling flags, whole-disk filesystem roots, and plain-HTTP remote servers in Claude Desktop / Cursor / VS Code / Windsurf / Zed configs
+- **Toxic flows** — the "lethal trifecta" of untrusted input, private data and an exfiltration path reachable by one agent, even across servers
+- **Rug pulls** — tool manifest changes against an approved baseline hash
+
+### Rules
+
+27 rules. The `HB-MCP-…` ids are shared with the hosted [HailBytes MCP scan API](https://hailbytes.com/mcp), so CLI, GitHub Action and API results use the same ids.
+
+| Rule ID | Severity | Applies to | What it flags |
+|---|---|---|---|
+| `NO_AUTH` | Critical | server | No authentication, or a credential-bearing auth type with no credential |
+| `WEAK_API_KEY` | High | server | Short or low-entropy API key / token |
+| `CREDENTIALS_IN_URL` | High | server, URL | Username/password embedded in the server URL |
+| `PLACEHOLDER_CREDENTIAL` | High | server | Placeholder or well-known default credential (`your-api-key-here`, `changeme`) |
+| `MISSING_TLS` | High | server, URL | Plain `http://` to a non-loopback host |
+| `TOOL_DESC_INJECTION` | High | tools | Prompt-injection / tool-poisoning language in tool names or descriptions |
+| `HIDDEN_TOOL_METADATA` | High | tools | Invisible Unicode (tags, bidi overrides, zero-width) in tool names or descriptions |
+| `UNSAFE_TOOL_OUTPUT_PATH` | Critical | tools | Tool output path inside a system directory (`/etc`, `C:\Windows`, …) |
+| `WILDCARD_CORS` | Medium | server | CORS allows `*`, `null` or wildcard subdomains |
+| `VERBOSE_ERRORS` | Low | server | Verbose error output enabled |
+| `OVERPRIVILEGED_TOOL` | High | tools | Tool granted `shell:exec`, `network:*`, `filesystem:write` or a covering wildcard |
+| `INSECURE_TRANSPORT` | High | server, URL | Plain `ws://` to a non-loopback host |
+| `MISSING_RATE_LIMIT` | Medium | server | Rate limiting not configured |
+| `DEBUG_MODE_ENABLED` | Low | server | Debug mode on |
+| `EXPOSED_SECRETS` | Critical | server | Hardcoded secrets anywhere in the config (reported redacted) |
+| `UNRESTRICTED_FILE_ACCESS` | High | tools | Tool with `filesystem:*` or read + write |
+| `HB-MCP-HIDDEN-TEXT` | High (Medium for base64) | tools | Text hidden in HTML comments, `<IMPORTANT>`/`<system>` tags or base64 blobs; invisible Unicode in parameter descriptions |
+| `HB-MCP-TOOL-SHADOWING` | Medium | tools | Two or more tools with the same name |
+| `HB-MCP-MANIFEST-CHANGED` | High | tools | Tool manifest hash differs from `--baseline-hash` (possible rug pull) |
+| `HB-MCP-LETHAL-TRIFECTA` | High (Medium across servers) | tools, client | Untrusted input + private data + an exfiltration path reachable by one agent |
+| `HB-MCP-UNPINNED-PACKAGE` | Medium | client | `npx`/`uvx`/`bunx`/`pipx`/`pnpm`/`yarn` package without an exact version |
+| `HB-MCP-ENV-SECRET` | High | client | Plaintext secret in a server's `env` or `headers` (masked in output) |
+| `HB-MCP-INSECURE-URL` | High | client | Remote server reached over plain `http://` |
+| `HB-MCP-DOCKER-PRIVILEGED` | High | client | Container with `--privileged`, host network/PID, `docker.sock` or `/` mounts |
+| `HB-MCP-SHELL-WRAPPER` | Medium | client | Server launched through `bash -c`, `cmd /c` or `powershell -Command` |
+| `HB-MCP-DANGEROUS-FLAG` | Medium | client | Sandbox-disabling flag (`--dangerously-*`, `--no-sandbox`, `--allow-all`, `--yolo`) |
+| `HB-MCP-BROAD-FS-ROOT` | High | client | Filesystem server rooted at `/`, a drive root or a home directory |
+
+`URL_SCAN_LIMITED` (Info) is not a rule: it is the note added to URL-mode scans.
+
+### Client configs
+
+Point the scanner at an MCP **client** config — Claude Desktop
+`claude_desktop_config.json`, Cursor `.cursor/mcp.json`, VS Code `.vscode/mcp.json`,
+Windsurf, or Zed (`mcpServers`, `servers`, `context_servers` or `mcp.servers`) —
+and every server entry is scanned. The report has `configType: "client"`, each
+finding names its `server`, and `servers[]` gives a score and pass/fail per
+server. Stdio servers (`command` with no `url`) skip the network rules (auth, TLS,
+CORS, rate limits), since they are local child processes.
+
+```bash
+npx @hailbytes/mcp-security-scanner --format=table ~/.cursor/mcp.json
+```
+
+### Rug-pull detection
+
+For server configs (and raw `tools/list` responses), the report includes
+`manifestHash`, a SHA-256 of the canonical tool list. Store it once you have
+reviewed the tools, and pass it back on later scans:
+
+```bash
+npx @hailbytes/mcp-security-scanner --baseline-hash=sha256:<hash> ./mcp-server.json
+```
+
+If any tool name, description or input schema has changed, `HB-MCP-MANIFEST-CHANGED`
+fires. The hash matches the hosted API's `manifestHash`.
 
 ---
 

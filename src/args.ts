@@ -6,6 +6,7 @@
  */
 
 import { ScanConfig, Severity, RuleId } from './types.js';
+import { isManifestHash } from './manifest.js';
 
 export type OutputFormat = 'json' | 'sarif' | 'table';
 
@@ -60,6 +61,7 @@ export function parseArgs(args: string[]): CliParseResult {
   let exitCode = false;
   let failOn: Severity | undefined;
   const rules: RuleId[] = [];
+  let baselineHash: string | undefined;
   let target: string | undefined;
 
   for (const arg of args) {
@@ -99,6 +101,18 @@ export function parseArgs(args: string[]): CliParseResult {
         };
       }
       rules.push(ruleId as RuleId);
+    } else if (arg.startsWith('--baseline-hash=')) {
+      const val = arg.slice('--baseline-hash='.length);
+      if (!isManifestHash(val)) {
+        return {
+          kind: 'error',
+          message:
+            `Error: Invalid baseline hash "${val}". Expected a manifestHash from an earlier ` +
+            'scan ("sha256:" followed by 64 lowercase hex characters).',
+          exitCode: 2,
+        };
+      }
+      baselineHash = val;
     } else if (!arg.startsWith('--')) {
       target = arg;
     } else {
@@ -127,6 +141,7 @@ export function parseArgs(args: string[]): CliParseResult {
   const scanConfig: ScanConfig = isUrl ? { serverUrl: target } : { configPath: target };
   if (failOn !== undefined) scanConfig.failOn = failOn;
   if (rules.length > 0) scanConfig.rules = rules;
+  if (baselineHash !== undefined) scanConfig.baselineHash = baselineHash;
 
   return { kind: 'run', target, isUrl, format, exitCode, scanConfig };
 }

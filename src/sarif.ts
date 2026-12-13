@@ -119,7 +119,10 @@ export function toSarif(report: SecurityReport, configPath?: string): SarifOutpu
     const result: SarifResult = {
       ruleId: finding.ruleId,
       level: severityToLevel(finding.severity),
-      message: { text: finding.description },
+      // Client configs: name the server entry, since every result points at the same file.
+      message: {
+        text: finding.server ? `[server "${finding.server}"] ${finding.description}` : finding.description,
+      },
     };
 
     if (configPath) {

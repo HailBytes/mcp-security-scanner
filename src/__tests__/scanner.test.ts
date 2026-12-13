@@ -1189,6 +1189,8 @@ describe('default gate (passed) semantics', () => {
 
   it('FAILS when a single HIGH finding exists', async () => {
     // Authenticated + TLS + rate-limited, one overprivileged tool (HIGH).
+    // (A shell:exec grant would also raise HB-MCP-LETHAL-TRIFECTA, since shell
+    // access alone gives untrusted input, private data and exfiltration.)
     const path = writeTempConfig({
       transport: {
         url: 'https://x.example.com',
@@ -1196,7 +1198,7 @@ describe('default gate (passed) semantics', () => {
         auth: { type: 'bearer', token: 'abcdef1234567890abcdef1234567890' },
       },
       rateLimit: { enabled: true, requestsPerMinute: 60 },
-      tools: [{ name: 'runner', permissions: ['shell:exec'] }],
+      tools: [{ name: 'writer', permissions: ['filesystem:write'] }],
     });
     const report = await scan({ configPath: path });
     expect(report.summary.critical).toBe(0);

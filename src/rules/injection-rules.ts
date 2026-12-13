@@ -131,12 +131,12 @@ const HIDDEN_CHAR_CATEGORIES: Array<{ label: string; test: (cp: number) => boole
 ];
 
 /** Render a code point as a `U+XXXX` label (never echoes the raw hidden char). */
-function formatCodePoint(cp: number): string {
+export function formatCodePoint(cp: number): string {
   return 'U+' + cp.toString(16).toUpperCase().padStart(4, '0');
 }
 
 /** Collect every hidden character in `text` with the category it belongs to. */
-function findHiddenChars(text: string): Array<{ cp: number; label: string }> {
+export function findHiddenChars(text: string): Array<{ cp: number; label: string }> {
   const hits: Array<{ cp: number; label: string }> = [];
   for (const ch of text) {
     const cp = ch.codePointAt(0);
